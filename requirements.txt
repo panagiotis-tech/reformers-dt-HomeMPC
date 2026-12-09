@@ -1,0 +1,26 @@
+# Python dependencies for reformers-dt-HomeMPC ("Continuous MPC" folder)
+# Tested target: Python 3.11 or 3.12
+
+# Data handling
+numpy
+pandas
+pyarrow            # needed by pandas.read_parquet / to_parquet
+
+# Forecasting
+scikit-learn       # metrics + the saved random-forest PV correction model (.joblib)
+lightgbm           # load forecast model (LGBMRegressor)
+joblib
+pvlib              # physics-based PV model
+
+# Optimisation (MPC)
+pyomo
+gurobipy           # Gurobi solver; needs a Gurobi licence (free academic licence via TU Delft) for non-trivial models
+
+# Price data
+entsoe-py          # ENTSO-E day-ahead prices (needs an ENTSO-E API key)
+requests
+
+# Scheduling, logging, plots
+apscheduler<4      # code uses apscheduler.schedulers.blocking (3.x API)
+termcolor
+matplotlib
