@@ -23,4 +23,5 @@ requests
 # Scheduling, logging, plots
 apscheduler<4      # code uses apscheduler.schedulers.blocking (3.x API)
 termcolor
+python-dotenv      # loads settings from the .env file (see .env.example)
 matplotlib

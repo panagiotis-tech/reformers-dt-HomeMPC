@@ -11,7 +11,7 @@ This document explains what each file in `Continuous MPC/` does, how the files d
                     │                                      │
                     └──► Data/DA Prices/DA_prices_cache[_extended].parquet
                                                            │
-Weather fetcher ──► weather_df_cached.parquet ──► PV_forecast.py ──┐
+Weather_fetcher ──► weather_df_cached.parquet ──► PV_forecast.py ──┐
                                                                    │
 rt_all_2.parquet + inverter_logs/rt_<date>.jsonl ──► Load_forecast_specific_24.py
                                                                    │
@@ -24,9 +24,35 @@ rt_all_2.parquet + inverter_logs/rt_<date>.jsonl ──► Load_forecast_specifi
           (planned SOC for next run)               (SOC history)                    (full 24 h plan)
 ```
 
+For the exact schedule of every process and what each MPC run reads, see [docs/TIMING.md](docs/TIMING.md).
+
 All time series use 15-minute resolution and the `Europe/Brussels` timezone. The MPC horizon is 24 h (96 steps).
 
 ---
+
+## `settings.py` — configuration
+
+The single place where paths, external URLs and site settings are defined. It loads `.env` from the repository root (python-dotenv), then reads environment variables, falling back to defaults inside `Continuous MPC/`. Relative paths are resolved against the repository root.
+
+- **Paths:** `DATA_DIR`, `MODELS_DIR` / `LOAD_MODEL_DIR`, `MPC_OUTPUT_DIR`, `DA_PRICES_CACHE(_EXTENDED)`, `SOC_CARRYOVER_FILE`, `SOC_HISTORY_FILE`, `CONFIG_FILE`, `RT_ALL_FILE`, `INVERTER_LOG_DIR`, `PV_MODEL_DIR`, `WEATHER_FILE`.
+- **Settings:** `TIMEZONE`, `COUNTRY_CODE`, `PRICE_FORECAST_URL`.
+- **Secret:** `entsoe_api_key()`.
+- **Helper:** `require(value, name)` stops with a clear message when a required setting such as `HOMEMPC_RT_ALL_FILE` is missing.
+- **Check:** `python settings.py` prints the resolved configuration, without secrets.
+
+See `.env.example` for every variable.
+
+## `Weather_fetcher/Weather_forecast_save.py` — weather forecast fetcher
+
+A recreation of the author's original weather service, which was not in the repository. It writes the file that `PV_forecast.py` reads.
+
+- **Source:** the Open-Meteo forecast API (free, no key). Open-Meteo provides model forecasts, not measurements.
+- **Request:** `minutely_15` (or `hourly`) variables `shortwave_radiation`, `direct_normal_irradiance`, `diffuse_radiation`, `temperature_2m` and `wind_speed_10m` (km/h), with 1 past day and 2 forecast days by default. The weather model defaults to `icon_seamless`, which is what the original author used: DWD ICON, the best short-range model extended by a longer-range one, updated about every 3 h. It can be changed with `HOMEMPC_WEATHER_MODEL`.
+- **Location:** `HOMEMPC_LAT` / `HOMEMPC_LON`, otherwise `LAT` / `LON` from the house `config.json`.
+- **Processing:** data is requested in UTC and converted to `settings.TIMEZONE`, which avoids daylight-saving ambiguity. It checks that the data is not empty, has no all-missing columns and has the expected row count. It retries with backoff on network and server errors.
+- **Output:** `settings.WEATHER_FILE`, a parquet file with a tz-aware index named `time` and the five columns above. It is written atomically (a temporary file, then rename).
+- **Running:** `run_once()` fetches once. `--once` on the command line does the same and exits. Without it, the script fetches immediately and then every 15 minutes (at minutes 2, 17, 32 and 47) with APScheduler. A failed fetch keeps the previous file.
+- **To check with the original author:** the time resolution (15-min vs hourly) used to train the PV random-forest correction model.
 
 ## `ENTSOE.py` — price scheduler
 
@@ -45,7 +71,7 @@ It is meant to run permanently, for example in tmux. Each script runs in its own
 - `get_DA_PRICES(start, end)` queries the day-ahead prices for country `BE`. It divides by 1000 to convert €/MWh to €/kWh and converts the result to Europe/Brussels time. It can resample, which is off by default, and it retries every 30 s on API errors.
 - `run_retrieve_ENTSOE(FIRST_RUN)` fetches prices from today 00:00 to +2 days and compares them with the cached file. If they differ, it saves the new prices and stops. If they are unchanged, it keeps retrying every 30 s until tomorrow's prices are published. With `FIRST_RUN=True` it stops after one try.
 - **Output:** `Data/DA Prices/DA_prices_cache.parquet`, with column `DA_Price` in €/kWh.
-- **Needs:** an ENTSO-E API key, read from a hardcoded file path (`/Users/brechtgoethals/API_ENTSOE.txt` or `/home/brecht1949/API_ENTSOE.txt`).
+- **Needs:** an ENTSO-E API key, from `ENTSOE_API_KEY` (or `ENTSOE_API_KEY_FILE`) via `settings.py`.
 
 ## `ENTSOE_extend.py` — extend prices with a forecast
 
@@ -70,7 +96,7 @@ A physics-based PV model followed by a machine-learning correction. The output i
 
 **`PV_Forecast`** has three nested parts:
 
-1. **`Weather_model`** reads the cached weather forecast `../Weather fetcher/Weather_data/weather_df_cached.parquet`. That file is produced by a separate weather service that is not in this repo. Columns used: `shortwave_radiation` (GHI), `direct_normal_irradiance`, `diffuse_radiation`, `temperature_2m` and `wind_speed_10m` (km/h).
+1. **`Weather_model`** reads the cached weather forecast `../Weather_fetcher/Weather_data/weather_df_cached.parquet`. That file is produced by a separate weather service that is not in this repo. Columns used: `shortwave_radiation` (GHI), `direct_normal_irradiance`, `diffuse_radiation`, `temperature_2m` and `wind_speed_10m` (km/h).
 2. **`Physics_model`**, using pvlib:
    - `irradiance_poa`: solar position, then plane-of-array irradiance with the Hay-Davies transposition model and albedo 0.15.
    - `module_temperature_and_efficiency`: cell temperature with the NOCT-SAM model, then efficiency = η_STC · (1 + γ (T − 25)).
@@ -160,7 +186,7 @@ This is the core controller, run once per quarter-hour.
 7. **Receding horizon:** stores the planned SOC for the *next* step in `Data/SOC_carryover.parquet`, which the next run reads.
 8. If `logging=True`, writes the full plan to `MPC_outputs/<timestamp>/MPC_solution.parquet`. Columns: SOC, charge and discharge (kW), grid import and export (kWh), PV used, load forecast, PV forecast and price.
 
-**`__main__`**: sets the hardcoded data paths (`FILE_rt_all`, `json_folder`), the price cache path, `config/config.json`, the RF model folder `../PV forecasting/Together/Model Save` and `CORRECTION=True`, then calls `MPC_run` once. An in-file scheduler is left commented out; `MPC.py` does the scheduling instead.
+**`__main__`**: takes the data paths (`FILE_rt_all`, `json_folder`), the price cache path, the house config and the RF model folder from `settings.py`, sets `CORRECTION=True`, then calls `MPC_run` once, passing `rt_all_file` and `json_folder` as arguments. An in-file scheduler is left commented out; `MPC.py` does the scheduling instead.
 
 ---
 
@@ -170,12 +196,11 @@ This is the core controller, run once per quarter-hour.
   - `config/config.json`
   - the PV RF model folder
   - `Models/Load`
-  - the `Weather fetcher` service and its cache
+  - the `Weather_fetcher` service and its cache
   - the `rt_all` module, `rt_all_2.parquet` and `inverter_logs/`
   - the ENTSO-E API key file
   - the `localhost:8000` price-forecast service
-- **Hardcoded paths:** many data paths point to the original author's machines (`/Users/brechtgoethals/...`, `/home/brecht1949/...`).
-- **Script-only globals:** `MPC_run` uses the globals `FILE_rt_all` and `json_folder`, which are only defined in `MPC_single_run_24.py`'s `__main__`. It works when run as a script, but not when imported.
+- **Configuration:** all paths, URLs and site settings come from `settings.py` (see below).
 - **Mixed countries:** prices are Belgian (`BE`), while the tariff and tax structure is Dutch.
 - **Simulated battery:** no hardware is controlled. The battery state is simulated, with a noisy carryover of the planned SOC.
 - **Author's open to-dos** (notes in `MPC_single_run_24.py`): warm-starting the solver, and a replay mode over past data to study the effect of a shorter horizon.

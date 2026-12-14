@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 from apscheduler.schedulers.blocking import BlockingScheduler
+import settings
 
 RUN_SCRIPT = Path(__file__).with_name("MPC_single_run_24.py")
 
@@ -11,7 +12,7 @@ def launch_mpc():
     subprocess.run([sys.executable, str(RUN_SCRIPT)], check=True)
 
 if __name__ == "__main__":
-    scheduler = BlockingScheduler(timezone="Europe/Brussels")
+    scheduler = BlockingScheduler(timezone=settings.TIMEZONE)
     scheduler.add_job(
         launch_mpc,
         "cron",

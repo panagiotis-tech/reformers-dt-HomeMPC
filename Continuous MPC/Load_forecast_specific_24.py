@@ -10,6 +10,7 @@ from lightgbm import LGBMRegressor, early_stopping, log_evaluation
 import sys
 import json
 import time
+import settings
 
 if sys.platform == "linux":
     import os
@@ -31,7 +32,7 @@ class Load_Forecaster_Params: ### Can be moved easily ### Should be called by Lo
     end_test: str = None
 
     HORIZON_STEPS: int = 24*4 ### 24 hours ahead with 15-minute data
-    OUTPUT_DIR: Path = Path(Path(__file__).parent / "Models" / "Load")
+    OUTPUT_DIR: Path = settings.LOAD_MODEL_DIR
     period: str = "15min"
 
     boosting_type: str = "dart" ### gbdt or dart
@@ -169,7 +170,7 @@ class Load_Forecast_Provider:
 
         target_tz = self.historic_load_df.index.tz
         if target_tz is None:
-            target_tz = "Europe/Brussels"
+            target_tz = settings.TIMEZONE
             self.historic_load_df.index = self.historic_load_df.index.tz_localize(target_tz)
 
         if json_folder is not None:
@@ -612,21 +613,14 @@ class Load_Forecast_Provider:
 
 
 if __name__ == "__main__":
-    ### if on mac:
-    if sys.platform == "darwin":
-        FILE = Path("/Users/brechtgoethals/Library/CloudStorage/OneDrive-DelftUniversityofTechnology/inverter_logs_parquet/rt_all_2.parquet")
-        json_folder = Path("/Users/brechtgoethals/Library/CloudStorage/OneDrive-DelftUniversityofTechnology/inverter_logs") #  None
-    ### if on linux:
-    elif sys.platform == "linux":
-        FILE = Path("/home/brecht1949/inverter_logs_parquet/rt_all_2.parquet")
-        json_folder = Path("/home/brecht1949/inverter_logs/")
-    elif sys.platform == "win32":
-        FILE = Path(r"C:\Users\brech\OneDrive - Delft University of Technology\inverter_logs_parquet\rt_all_2.parquet")
+    ### Data paths come from settings (.env): HOMEMPC_RT_ALL_FILE and HOMEMPC_INVERTER_LOG_DIR
+    FILE = settings.require(settings.RT_ALL_FILE, "HOMEMPC_RT_ALL_FILE")
+    json_folder = settings.INVERTER_LOG_DIR  ### Optional: None means only the parquet file is used
 
-    ts_now = pd.Timestamp.now(tz="Europe/Brussels")
+    ts_now = pd.Timestamp.now(tz=settings.TIMEZONE)
 
 
-    MODEL_SAVE_FOLDER = Path(Path(__file__).parent / "Models" / "Load")
+    MODEL_SAVE_FOLDER = settings.LOAD_MODEL_DIR
     PV_column = "AC_active_power"
     meter_column = "HW_active_power_w"
 

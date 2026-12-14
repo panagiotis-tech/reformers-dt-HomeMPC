@@ -72,14 +72,12 @@ class Entsoe:
 
 
 if __name__ == "__main__":
-    if sys.platform == "darwin":
-        API_KEY = pd.read_csv("/Users/brechtgoethals/API_ENTSOE.txt", header=None).iloc[0,0]
-    elif sys.platform == "linux":
-        API_KEY = pd.read_csv("/home/brecht1949/API_ENTSOE.txt", header=None).iloc[0,0]
+    import settings
+    API_KEY = settings.entsoe_api_key()  ### From ENTSOE_API_KEY (or ENTSOE_API_KEY_FILE) in .env
 
-    COUNTRY_CODE = "BE"  # Example country code for Belgium
-    TIMEZONE = "Europe/Brussels"
-    cache_path = Path(__file__).parent / "Data" / "DA Prices" / "DA_prices_cache.parquet"
+    COUNTRY_CODE = settings.COUNTRY_CODE  # Default "BE" (Belgium)
+    TIMEZONE = settings.TIMEZONE
+    cache_path = settings.DA_PRICES_CACHE
 
     entsoe_client = Entsoe(API_KEY, COUNTRY_CODE, TIMEZONE, cache_path)
 

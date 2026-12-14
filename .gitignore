@@ -21,7 +21,7 @@ Load forcasting/RandomForestRegression/Plots
 
 teleport_data_processing-main/outputs
 
-Weather fetcher/Weather_data
+Weather_fetcher/Weather_data
 
 Continuous MPC/Models/Load
 Continuous MPC/config
@@ -30,3 +30,8 @@ Continuous MPC/MPC_outputs
 *.joblib
 
 
+
+# Local configuration and secrets
+.env
+gurobi.lic
+__pycache__/

@@ -13,6 +13,7 @@ import time
 import matplotlib.pyplot as plt
 from termcolor import colored
 import random
+import settings
 
 """
 Prices still have to be arranged! This will only run in afternoon xd
@@ -21,6 +22,7 @@ Still have to arrange warm start
 
 
 MOET NU EEN MAKEN DIE JE GEWOON OVER VERLEDEN KAN LATEN RUNNEN EN KIJKEN VOOR DE IMPACT VAN KORTE HORIZON.
+WE NEED TO CREATE ONE NOW THAT YOU CAN SIMPLY RUN OVER PAST DATA TO EXAMINE THE IMPACT OF A SHORT HORIZON.
 
 
 
@@ -49,7 +51,7 @@ class Contract_data:
 
 
 def ts_for_load_forecast(params):
-    ts_now = pd.Timestamp.now(tz="Europe/Brussels")
+    ts_now = pd.Timestamp.now(tz=settings.TIMEZONE)
     ts_last_bin = ts_now.floor(params.period)
     time_diff = ts_now - ts_last_bin
     if time_diff < pd.Timedelta(minutes=10): ### Should be set to two or something
@@ -237,11 +239,11 @@ def SOC_retrieve(file_path, ts_new, disturb):
 
 
 
-def MPC_run(config_file, rf_model_folder, correction, Entsoe_cache_path, logging):
+def MPC_run(config_file, rf_model_folder, correction, Entsoe_cache_path, logging, rt_all_file, json_folder):
     ### Load
     PV_column = "AC_active_power" ### Define here in order to avoid memory leak.
     meter_column = "HW_active_power_w"
-    MODEL_SAVE_FOLDER_LOAD = Path(Path(__file__).parent / "Models" / "Load")
+    MODEL_SAVE_FOLDER_LOAD = settings.LOAD_MODEL_DIR
     params_load = Load_Forecaster_Params( ### Rest defined in load forecast file, should load this from config file later such that when retrained these can be changed. Or make an externally managed parameter here or something.
         start_training="2026-01-10",
         end_training="2026-03-30",
@@ -256,13 +258,13 @@ def MPC_run(config_file, rf_model_folder, correction, Entsoe_cache_path, logging
     ts_to_forecast, ts_now = ts_for_load_forecast(params_load)
     if not isinstance(ts_to_forecast, pd.Timestamp):
         return
-    output_folder = Path(Path(__file__).parent / "MPC_outputs" / ts_now.strftime("%Y-%m-%d_%H-%M-%S"))
+    output_folder = Path(settings.MPC_OUTPUT_DIR / ts_now.strftime("%Y-%m-%d_%H-%M-%S"))
     output_folder.mkdir(parents=True, exist_ok=True)
     
     if isinstance(ts_to_forecast, pd.Timestamp):
-        print(f"Current time {pd.Timestamp.now(tz='Europe/Brussels')} is within 2 minutes of the last bin. Forecasting from previous bin {ts_to_forecast}.\n")
+        print(f"Current time {pd.Timestamp.now(tz=settings.TIMEZONE)} is within 2 minutes of the last bin. Forecasting from previous bin {ts_to_forecast}.\n")
 
-        times = provider_load.training__pipeline(FILE_rt_all, json_folder, meter_column, PV_column, index_column="Timestamp_package") ### Optional, to see timing info.
+        times = provider_load.training__pipeline(rt_all_file, json_folder, meter_column, PV_column, index_column="Timestamp_package") ### Optional, to see timing info.
         load_forecast = provider_load.predict_from_timestamp(ts_to_forecast)
 
     ### PV
@@ -297,13 +299,13 @@ def MPC_run(config_file, rf_model_folder, correction, Entsoe_cache_path, logging
         raise ValueError("PV or price series missing timestamps from load_forecast index")
 
     ### Build MPC
-    carryover_file = Path(__file__).parent / "Data" / "SOC_carryover.parquet"
+    carryover_file = settings.SOC_CARRYOVER_FILE
     carryover_file.parent.mkdir(parents=True, exist_ok=True)
     beta_0_retrieved = SOC_retrieve(carryover_file, ts_now, disturb=True) ######## This will of course not occur if there is a real battery.
     ### Make separate file with soc data
     df_to_add = pd.DataFrame({"SOC": [beta_0_retrieved]}, index=[ts_now.floor("15min")])
     df_to_add.index.name = "Timestamp"
-    soc_file_path = Path(Path(__file__).parent / "Data" / "Rolling" / "SOC_data.parquet")
+    soc_file_path = settings.SOC_HISTORY_FILE
     soc_file_path.parent.mkdir(parents=True, exist_ok=True)
     if soc_file_path.exists():
         df_existing = pd.read_parquet(soc_file_path)
@@ -359,7 +361,7 @@ def MPC_run(config_file, rf_model_folder, correction, Entsoe_cache_path, logging
             "DA_price_EUR_per_kWh": entsoe_prices_cut  
         })
         df.to_parquet(output_folder / "MPC_solution.parquet")
-    print(f"\n It is now {pd.Timestamp.now(tz='Europe/Brussels')}. SOC Serie solved by MPC:\n{SOC_serie}\n")
+    print(f"\n It is now {pd.Timestamp.now(tz=settings.TIMEZONE)}. SOC Serie solved by MPC:\n{SOC_serie}\n")
 
     
 
@@ -374,15 +376,9 @@ if __name__ == "__main__":
     #######################################
     ############ Load forecast ############
     #######################################
-    if sys.platform == "darwin":
-        FILE_rt_all = Path("/Users/brechtgoethals/Library/CloudStorage/OneDrive-DelftUniversityofTechnology/inverter_logs_parquet/rt_all_2.parquet")
-        json_folder = Path("/Users/brechtgoethals/Library/CloudStorage/OneDrive-DelftUniversityofTechnology/inverter_logs") #  None
-    ### if on linux:
-    elif sys.platform == "linux":
-        FILE_rt_all = Path("/home/brecht1949/inverter_logs_parquet/rt_all_2.parquet")
-        json_folder = Path("/home/brecht1949/inverter_logs/")
-    elif sys.platform == "win32":
-        print("Windows not supported yet.")
+    ### Data paths come from settings (.env): HOMEMPC_RT_ALL_FILE and HOMEMPC_INVERTER_LOG_DIR
+    FILE_rt_all = settings.require(settings.RT_ALL_FILE, "HOMEMPC_RT_ALL_FILE")
+    json_folder = settings.INVERTER_LOG_DIR  ### Optional: None means only the parquet file is used
 
 
     
@@ -394,9 +390,9 @@ if __name__ == "__main__":
     #######################################
     ############ ENTSOE Reader ############
     #######################################
-    Entsoe_cache_path = Path(__file__).parent / "Data" / "DA Prices" / "DA_prices_cache_extended.parquet"
+    Entsoe_cache_path = settings.DA_PRICES_CACHE_EXTENDED
     if not Entsoe_cache_path.exists():
-        Entsoe_cache_path = Path(__file__).parent / "Data" / "DA Prices" / "DA_prices_cache.parquet"
+        Entsoe_cache_path = settings.DA_PRICES_CACHE
     
 
 
@@ -405,8 +401,8 @@ if __name__ == "__main__":
     #######################################
     ############# PV forecast #############.  ### NOTE: PV has to be reloaded manually. In load, this is already done automatically in the training pipeline.
     #######################################
-    config_file = Path(__file__).parent / "config" / "config.json"
-    RF_model_folder = Path(Path(__file__).parent.parent / "PV forecasting" / "Together" / "Model Save")
+    config_file = settings.CONFIG_FILE
+    RF_model_folder = settings.PV_MODEL_DIR
     CORRECTION = True
 
 
@@ -414,7 +410,7 @@ if __name__ == "__main__":
     """
     #### Loop
     LOGGING = True
-    scheduler = BlockingScheduler(timezone="Europe/Brussels")
+    scheduler = BlockingScheduler(timezone=settings.TIMEZONE)
     scheduler.add_job(MPC_run, "cron", minute="0,15,30,45", second=5, id="MPC_job", kwargs={
         "config_file": config_file,
         "rf_model_folder": RF_model_folder,
@@ -426,4 +422,4 @@ if __name__ == "__main__":
     """
 
     ### Manual call
-    MPC_run(config_file, RF_model_folder, CORRECTION, Entsoe_cache_path, logging=True)
+    MPC_run(config_file, RF_model_folder, CORRECTION, Entsoe_cache_path, logging=True, rt_all_file=FILE_rt_all, json_folder=json_folder)

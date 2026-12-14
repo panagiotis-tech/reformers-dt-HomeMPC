@@ -5,6 +5,7 @@ from pathlib import Path
 from dataclasses import dataclass, asdict
 import joblib
 import json
+import settings
 
 @dataclass
 class PV_Forecast_Params:
@@ -34,7 +35,7 @@ class PV_Forecast_Params:
 class PV_Forecast():
     def __init__(self, params_solar: PV_Forecast_Params):
         self.params = params_solar
-        self.timezone = "Europe/Brussels"
+        self.timezone = settings.TIMEZONE
 
         self.weather = self.Weather_model(self)
         self.physics = self.Physics_model(self)
@@ -48,7 +49,7 @@ class PV_Forecast():
     class Weather_model():
         def __init__(self, outer):
             self.outer = outer
-            self.weather_df = pd.read_parquet(Path(__file__).parent.parent / r"Weather fetcher" / "Weather_data" / "weather_df_cached.parquet") ### Read from parquet file, given by Weather_forecast_save.py, which is automatically updated by service.
+            self.weather_df = pd.read_parquet(settings.WEATHER_FILE) ### Read from parquet file, given by Weather_forecast_save.py, which is automatically updated by service.
 
 
     class Physics_model():
@@ -251,11 +252,11 @@ class PV_Forecast():
 
 
 if __name__ == "__main__":
-    config_file = Path(__file__).parent / "Config" / "config.json"
+    config_file = settings.CONFIG_FILE
     with open(config_file, "r", encoding="utf-8") as f:
         params_config = json.load(f)
 
-    RF_model_folder = Path(Path(__file__).parent.parent / "PV forecasting" / "Together" / "Model Save")
+    RF_model_folder = settings.PV_MODEL_DIR
 
     params_solar = PV_Forecast_Params(
         house_id=params_config["house_id"],
@@ -295,7 +296,7 @@ if __name__ == "__main__":
 
     ### From measured
     import rt_all
-    provider = rt_all.rt_all_provider("/Users/brechtgoethals/Library/CloudStorage/OneDrive-DelftUniversityofTechnology/inverter_logs_parquet/rt_all_2.parquet")
+    provider = rt_all.rt_all_provider(str(settings.require(settings.RT_ALL_FILE, "HOMEMPC_RT_ALL_FILE")))
     start_date = "2026-03-25" ### Cannot use minute format here
     end_date = "2026-04-04"
     provider.load_data(start_date, end_date)

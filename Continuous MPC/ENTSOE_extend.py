@@ -5,10 +5,10 @@ import requests
 
 
 
-def Extend_DA_w_forecast(Entsoe_cache_path, country_code, timezone):
+def Extend_DA_w_forecast(Entsoe_cache_path, country_code, timezone, price_forecast_url="http://localhost:8000"):
         UNIT = "EUR_PER_KWH"
         HOURS = 30 ### Just to be sure
-        url = f"http://localhost:8000/prices_short?region={country_code}&hours={HOURS}&unit={UNIT}&timezone={timezone}"
+        url = f"{price_forecast_url}/prices_short?region={country_code}&hours={HOURS}&unit={UNIT}&timezone={timezone}"
         r = requests.get(url, timeout=10)
         r.raise_for_status()
         data = r.json()
@@ -24,10 +24,11 @@ def Extend_DA_w_forecast(Entsoe_cache_path, country_code, timezone):
 
 
 if __name__ == "__main__":
-    Country_code = "BE"
-    Timezone = "Europe/Brussels"
+    import settings
+    Country_code = settings.COUNTRY_CODE
+    Timezone = settings.TIMEZONE
 
-    cache_path = Path(__file__).parent / "Data" / "DA Prices" / "DA_prices_cache.parquet"
-    Extend_DA_w_forecast(cache_path, Country_code, Timezone)
+    cache_path = settings.DA_PRICES_CACHE
+    Extend_DA_w_forecast(cache_path, Country_code, Timezone, settings.PRICE_FORECAST_URL)
 
 

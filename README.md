@@ -14,7 +14,7 @@ Every 15 minutes the system:
 > **Note:** the battery is **simulated**; no hardware is controlled. The SOC at the start of each run is the SOC planned by the previous run plus a small random disturbance, which stands in for a measurement.
 
 Original code: [REFORMERS-EnergyValleys/reformers-dt-HomeMPC](https://github.com/REFORMERS-EnergyValleys/reformers-dt-HomeMPC).
-A detailed per-file explanation, including the MPC formulation, is in **[CODE_OVERVIEW.md](CODE_OVERVIEW.md)**. `HEMS Overview.pdf` gives a high-level overview of the system.
+A detailed per-file explanation, including the MPC formulation, is in **[CODE_OVERVIEW.md](CODE_OVERVIEW.md)**. When each process runs, and which data each MPC run uses, is described in **[docs/TIMING.md](docs/TIMING.md)**. `HEMS Overview.pdf` gives a high-level overview of the system.
 
 ## Repository structure
 
@@ -27,9 +27,13 @@ A detailed per-file explanation, including the MPC formulation, is in **[CODE_OV
 │   ├── MPC.py                         # scheduler: runs MPC_single_run_24.py every 15 min
 │   ├── MPC_single_run_24.py           # one MPC step: forecasts → Pyomo MILP → Gurobi → outputs + SOC carryover
 │   ├── PV_forecast.py                 # PV forecast: pvlib physics model + RF correction
+│   ├── settings.py                    # all paths / URLs / site settings, read from .env
 │   └── Load_forecast_specific_24.py   # 24 h load forecast with LightGBM (train / load / predict)
+├── Weather_fetcher/
+│   └── Weather_forecast_save.py       # Open-Meteo weather forecast → Weather_data/weather_df_cached.parquet
 ├── HEMS Overview.pdf
 ├── CODE_OVERVIEW.md                   # per-file documentation
+├── .env.example                       # template for your local .env (paths, API key)
 ├── requirements.txt                   # Python dependencies
 ├── requirements-lock.txt              # exact versions of a working install (pip freeze)
 ├── LICENSE                            # MIT
@@ -63,6 +67,20 @@ grbgetkey <your-licence-key>   # writes ~/gurobi.lic
 
 Without a licence file, `gurobipy` falls back to its bundled size-limited trial licence. That licence is likely too small for the full 96-step MILP.
 
+### Configuration (`.env`)
+
+All paths, the ENTSO-E key and site settings are read by `Continuous MPC/settings.py` from environment variables, normally set in a `.env` file at the repository root:
+
+```bash
+cp .env.example .env    # then edit .env: at least ENTSOE_API_KEY and HOMEMPC_RT_ALL_FILE
+```
+
+`.env` is git-ignored, so never commit it. Every variable is documented in [`.env.example`](.env.example); empty values fall back to the defaults (folders inside `Continuous MPC/`). To see the resolved configuration:
+
+```bash
+cd "Continuous MPC" && ../.venv/bin/python settings.py
+```
+
 Quick import check:
 
 ```bash
@@ -83,6 +101,7 @@ All scripts are run from inside `Continuous MPC/` with the venv's Python.
 | `MPC_single_run_24.py` | One MPC step. Only proceeds within 10 min after a quarter-hour boundary | Manual or via `MPC.py` |
 | `Load_forecast_specific_24.py` | Train or load the load model and evaluate it, printing feature importances | Model development |
 | `PV_forecast.py` | Run the PV forecast and compare it with measured data | Model development (needs `rt_all`) |
+| `../Weather_fetcher/Weather_forecast_save.py` | Fetch the Open-Meteo weather forecast (model `icon_seamless`, which updates about every 3 h) for the house, now and then every 15 min; `--once` fetches once | Keep running, e.g. in tmux |
 
 Example:
 
@@ -98,21 +117,20 @@ The code expects the following. You have to provide them yourself (or get them f
 
 | Input | Used by | Expected location / format |
 |---|---|---|
-| House config | `MPC_single_run_24.py` | `Continuous MPC/config/config.json` with keys `house_id`, `LAT`, `LON` |
-| Measured inverter and meter data | load forecast, PV validation | `rt_all_2.parquet` with columns `Timestamp_package`, `HW_active_power_w` (grid meter, W), `AC_active_power` (PV AC, W) |
-| Today's live log | load forecast | `inverter_logs/rt_<YYYY-MM-DD>.jsonl` (one JSON record per line, same columns) |
+| House config | `MPC_single_run_24.py`, `PV_forecast.py` | `HOMEMPC_CONFIG_FILE` (default `Continuous MPC/config/config.json`), JSON with keys `house_id`, `LAT`, `LON` |
+| Measured inverter and meter data | load forecast, PV validation | `HOMEMPC_RT_ALL_FILE`: `rt_all_2.parquet` with columns `Timestamp_package`, `HW_active_power_w` (grid meter, W), `AC_active_power` (PV AC, W) |
+| Today's live log | load forecast | `HOMEMPC_INVERTER_LOG_DIR` (optional): folder with `rt_<YYYY-MM-DD>.jsonl` (one JSON record per line, same columns) |
 | `rt_all.py` module | `PV_forecast.py` `__main__` only | Provides `rt_all_provider` (`load_data`, `calculate_daily_energy`, `df_period_energy_15min`) |
-| PV RF correction model | `PV_forecast.py` | `../PV forecasting/Together/Model Save/rf_model_PV_<house_id>.joblib` (dict with `model`, `feature_cols`, `target_col`) |
-| Weather forecast cache | `PV_forecast.py` | `../Weather fetcher/Weather_data/weather_df_cached.parquet`, produced by a separate weather service |
-| ENTSO-E API key | `ENTSOE_single_run.py` | A text file with the key (path is hardcoded, see below) |
-| Short-term price forecast service | `ENTSOE_extend.py` | HTTP service at `http://localhost:8000/prices_short` |
+| PV RF correction model | `PV_forecast.py` | `HOMEMPC_PV_MODEL_DIR` (default `PV forecasting/Together/Model Save`), containing `rf_model_PV_<house_id>.joblib` (dict with `model`, `feature_cols`, `target_col`) |
+| Weather forecast cache | `PV_forecast.py` | `HOMEMPC_WEATHER_FILE` (default `Weather_fetcher/Weather_data/weather_df_cached.parquet`), produced by `Weather_fetcher/Weather_forecast_save.py` (recreated; the original script was not in the repo) |
+| ENTSO-E API key | `ENTSOE_single_run.py` | `ENTSOE_API_KEY` (or `ENTSOE_API_KEY_FILE`) in `.env` |
+| Short-term price forecast service | `ENTSOE_extend.py` | HTTP service at `PRICE_FORECAST_URL` (default `http://localhost:8000`), endpoint `/prices_short` |
 
 The trained load model (`Models/Load/`) is created automatically on the first run if it does not exist, provided the measured data is available.
 
 ## Known limitations
 
-- **Hardcoded paths:** the data, log and API-key paths point to the original author's machines (`/Users/brechtgoethals/...`, `/home/brecht1949/...`). Adapt them in `ENTSOE_single_run.py`, `MPC_single_run_24.py`, `Load_forecast_specific_24.py` and `PV_forecast.py`.
-- **Globals in `MPC_run`:** `MPC_run` (in `MPC_single_run_24.py`) uses the globals `FILE_rt_all` and `json_folder`, which are only defined in that file's `__main__` block. Run it as a script; importing `MPC_run` from elsewhere fails.
+- **Test-only dates:** the `__main__` blocks of `Load_forecast_specific_24.py` and `PV_forecast.py` still contain fixed test dates, and `Load_forecast_specific_24.py`'s `__main__` still picks a test mode (macOS) or live mode (Linux) based on the operating system.
 - **Countries mixed:** prices are Belgian (`BE`), while the contract, tax and net-metering (*salderen*) terms are Dutch.
 - **Simulated battery:** the SOC is not measured. It comes from the previous plan plus Gaussian noise (σ = 0.02).
 - **Platforms:** Windows is not supported by `MPC_single_run_24.py`.
